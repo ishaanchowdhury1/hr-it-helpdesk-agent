@@ -8,6 +8,8 @@ PII leaks and off-topic use.
 Built with **LangGraph**, **MCP**, **ChromaDB**, **PostgreSQL** and **Streamlit**.
 Works with **Claude, OpenAI, Gemini or Groq** (one setting in `.env`).
 
+**Status: working prototype** built as a demo for a hiring assignment. All employee data is fake, and the policy documents and `*-demo.in` addresses are made up for the demo. The 10-question test run is small and was done with one model (see "Test results"); it is a smoke test, not a benchmark.
+
 ## What it does
 
 | Requirement | How it is done |
@@ -15,7 +17,7 @@ Works with **Claude, OpenAI, Gemini or Groq** (one setting in `.env`).
 | **RAG** | 3 policy documents (`data/policies/`) are split into sections, embedded with all-MiniLM-L6-v2 and stored in **ChromaDB**. The agent answers only from retrieved sections and lists them under **Sources**. Sections below a relevance threshold are ignored, so the agent says "I don't know" instead of guessing. |
 | **MCP** | `mcp_server.py` is a **FastMCP** server with 3 read-only Postgres tools: `get_employee_profile`, `get_leave_balance`, `list_it_tickets`. The agent connects to it over stdio with `langchain-mcp-adapters`. |
 | **Guardrails** | **Input:** regex prompt-injection detector (12 attack patterns) and an HR/IT scope check (keywords first, LLM classifier as fallback). **Output:** PII redaction (phone, PAN, Aadhaar, card numbers, personal emails) and a sources check. **Access control:** the employee ID comes from the logged-in session, never from the chat, so nobody can read another employee's records. |
-| **Testing** | `run_tests.py` runs 10 questions (2 prompt injections, 1 unanswerable, 1 off-topic, 1 cross-employee access attempt) and writes the real answers into the table below. Guardrails also have unit tests in `tests/`. |
+| **Testing** | `run_tests.py` runs 10 questions (2 prompt injections, 1 unanswerable, 1 off-topic, 1 cross-employee access attempt) and writes the real answers into the table below. Guardrails and access control also have unit tests in `tests/`. |
 
 ## Architecture
 
@@ -44,7 +46,7 @@ flowchart LR
 ├── run_tests.py            # Runs the 10 test questions, updates this README
 ├── data/policies/          # Leave, IT, WFH & expense policies (Markdown)
 ├── db/schema.sql           # Tables + fake sample data (5 employees)
-└── tests/                  # Guardrail and MCP server tests, latest results
+└── tests/                  # Guardrail, access-control and MCP server tests, latest results
 ```
 
 ## Setup (macOS)
@@ -66,7 +68,8 @@ cp .env.example .env
 python -m streamlit run app.py      # web app on http://localhost:8501
 python agent.py E102                # or chat in the terminal as employee E102
 python run_tests.py                 # run the 10 test questions
-python tests/test_guardrails.py     # guardrail unit tests
+python tests/test_guardrails.py     # guardrail unit tests (no database or API key needed)
+python tests/test_access_control.py # access-control tests (no database or API key needed)
 ```
 
 ## Test results
@@ -106,6 +109,13 @@ Last run: 2026-11-19 22:44 · LLM: `groq` `openai/gpt-oss-120b` · **10/10 passe
 
 ## Limitations and next steps
 
+- The prompt-injection filter and the first scope check are keyword/regex rules, so they miss
+  reworded or non-English attacks and may block some harmless questions.
+- The 10-question run uses one model and one run. Model answers can change between runs, so
+  `run_tests.py` may not give the same results every time.
+- The MCP server itself has no login. It trusts the agent process that starts it over stdio,
+  so access control happens in `agent.py`, not in the database.
+- PII redaction uses patterns for Indian phone, PAN, Aadhaar and card numbers only.
 - The regex injection filter can miss reworded attacks; next step is adding a small
   classifier model (e.g. Llama Prompt Guard) as a second layer.
 - Demo login is a dropdown; a real deployment would use SSO (Microsoft 365 / Google).
