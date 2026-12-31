@@ -19,7 +19,8 @@ Works with **Claude, OpenAI, Gemini or Groq** (one setting in `.env`).
 | **RAG** | 3 policy documents (`data/policies/`) are split into sections, embedded with all-MiniLM-L6-v2 and stored in **ChromaDB**. The agent answers only from retrieved sections and lists them under **Sources**. Sections below a relevance threshold are ignored, so the agent says "I don't know" instead of guessing. |
 | **MCP** | `mcp_server.py` is a **FastMCP** server with 3 read-only Postgres tools: `get_employee_profile`, `get_leave_balance`, `list_it_tickets`. The agent connects to it over stdio with `langchain-mcp-adapters`. |
 | **Guardrails** | **Input:** regex prompt-injection detector (12 attack patterns), PII redaction **before** any LLM call (phone, PAN, Aadhaar, card numbers, personal emails, with unicode space/dash normalization), and an HR/IT scope check (keywords first, LLM classifier as fallback). **Output:** PII redaction and a sources check. **Access control:** `agent.py` binds tool calls to the logged-in session (fails closed if missing), and `mcp_server.py` enforces session binding when `HELPDESK_EMPLOYEE_ID` (and optionally `HELPDESK_REQUIRE_SESSION=1`) is set. |
-| **Testing** | `run_tests.py` runs 10 questions (2 prompt injections, 1 unanswerable, 1 off-topic, 1 cross-employee access attempt) and writes the real answers into the table below. Unit tests run with `pytest -q` (45 passed, 1 skipped live Postgres test) in GitHub Actions on Python 3.11 and 3.12 with no database or API key. |
+| **Testing** | `run_tests.py` runs 10 questions (2 prompt injections, 1 unanswerable, 1 off-topic, 1 cross-employee access attempt) and writes the real answers into the table below. Unit tests run with `pytest -q` (58 passed, 1 skipped live Postgres test) in GitHub Actions on Python 3.11 and 3.12 with no database or API key. |
+| **Demo mode** | Runs without Postgres, ChromaDB or an LLM API key (`HELPDESK_DEMO=1`, or automatically when neither `DATABASE_URL` nor an LLM key is set). Uses in-memory SQLite (same 5 fake employees), a pure-Python BM25 retrieval fallback, and a scripted `DemoLLM` inside the real LangGraph graph so all guardrails still run for real. **Not the real LLM flow.** |
 
 ## Architecture
 
@@ -45,13 +46,24 @@ flowchart LR
 ├── mcp_server.py           # MCP server: read-only Postgres tools
 ├── rag.py                  # ChromaDB indexing + search with source citations
 ├── guardrails.py           # Prompt-injection detection, PII redaction, scope check
+├── demo.py                 # Offline demo mode: SQLite fake DB + scripted DemoLLM (not a real LLM)
 ├── run_tests.py            # Runs the 10 test questions, updates this README
 ├── data/policies/          # Leave, IT, WFH & expense policies (Markdown)
 ├── db/schema.sql           # Tables + fake sample data (5 employees)
 └── tests/                  # Guardrail, access-control and MCP server tests, latest results
 ```
 
-## Setup (macOS)
+## Quick try (demo mode — no Postgres or API key)
+
+> **Note:** Demo mode is **not the real LLM flow**. It shows a `"Demo mode: scripted answers, no AI model"` banner, replaces Postgres with an in-memory SQLite copy of the 5 fake employees, uses a pure-Python BM25 fallback instead of ChromaDB + `all-MiniLM-L6-v2` (to stay light for free cloud hosting), and uses a scripted `DemoLLM`. All guardrails (prompt-injection block, input & output PII redaction, scope check, session-based access control) still run for real inside LangGraph.
+
+```bash
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install streamlit -r requirements-dev.txt
+HELPDESK_DEMO=1 python -m streamlit run app.py
+```
+
+## Setup (full mode, macOS)
 
 ```bash
 # 1. Postgres
@@ -71,7 +83,7 @@ python -m streamlit run app.py      # web app on http://localhost:8501
 python agent.py E102                # or chat in the terminal as employee E102
 python run_tests.py                 # run the 10 test questions
 pip install -r requirements-dev.txt # light unit-test dependencies only
-pytest -q                           # 45 passed, 1 skipped (no DB or API key needed)
+pytest -q                           # 58 passed, 1 skipped (no DB or API key needed)
 ```
 
 ## Test results

@@ -101,12 +101,83 @@ def get_collection(rebuild: bool = False):
     return collection
 
 
-def search(query: str, k: int = 3) -> list[dict]:
+def _tokenize(text: str) -> list[str]:
+    """Lowercase alphanumeric tokens for the lightweight demo-mode BM25 fallback."""
+    stop = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "company", "do", "does",
+        "for", "from", "get", "give", "how", "i", "in", "is", "it", "me", "my", "of",
+        "on", "or", "per", "the", "to", "what", "when", "where", "who", "with",
+    }
+    tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return [t for t in tokens if len(t) > 1 and t not in stop]
+
+
+def load_chunks() -> list[dict]:
+    """Load and split all Markdown policies without requiring ChromaDB."""
+    chunks = []
+    for path in sorted(POLICY_DIR.glob("*.md")):
+        chunks.extend(_split_markdown(path))
+    return chunks
+
+
+# Minimum BM25 score to treat a section as relevant in demo mode.
+MIN_BM25_SCORE = 1.5
+
+
+def search_bm25(query: str, k: int = 3) -> list[dict]:
+    """Lightweight pure-Python BM25 retrieval fallback used in demo mode only.
+
+    Avoids loading ChromaDB / sentence-transformers on constrained cloud hosts.
+    """
+    import math
+    from collections import Counter
+
+    query_terms = _tokenize(query)
+    if not query_terms:
+        return []
+
+    chunks = load_chunks()
+    if not chunks:
+        return []
+
+    doc_tokens = [_tokenize(c["text"]) for c in chunks]
+    doc_lens = [len(t) for t in doc_tokens]
+    avg_len = sum(doc_lens) / len(doc_lens) if doc_lens else 1.0
+    n_docs = len(chunks)
+
+    df = Counter()
+    for toks in doc_tokens:
+        for term in set(toks):
+            df[term] += 1
+
+    k1, b = 1.5, 0.75
+    scored = []
+    for chunk, toks, dl in zip(chunks, doc_tokens, doc_lens):
+        tf = Counter(toks)
+        score = 0.0
+        for term in set(query_terms):
+            if term not in tf:
+                continue
+            idf = math.log(1.0 + (n_docs - df[term] + 0.5) / (df[term] + 0.5))
+            denom = tf[term] + k1 * (1.0 - b + b * dl / avg_len)
+            score += idf * (tf[term] * (k1 + 1.0)) / denom
+        if score >= MIN_BM25_SCORE:
+            scored.append({**chunk, "distance": round(1.0 / (1.0 + score), 3), "score": round(score, 3)})
+
+    scored.sort(key=lambda r: r["score"], reverse=True)
+    return scored[:k]
+
+
+def search(query: str, k: int = 3, use_bm25: bool = False) -> list[dict]:
     """Return up to k relevant policy sections for the query.
 
     Each result: {"text", "source", "document", "section", "distance"}.
     Returns an empty list if nothing is close enough to the question.
+    In demo mode (use_bm25=True), uses the pure-Python BM25 fallback.
     """
+    if use_bm25:
+        return search_bm25(query, k=k)
+
     collection = get_collection()
     res = collection.query(query_texts=[query], n_results=k)
 

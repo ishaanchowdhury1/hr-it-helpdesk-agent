@@ -137,14 +137,14 @@ def _access_denied(requested: str | None, session_id: str) -> str | None:
     return None
 
 
-def build_tools(mcp_tools: dict) -> list:
+def build_tools(mcp_tools: dict, use_bm25: bool = False) -> list:
     """Wrap the MCP tools so the employee ID always comes from the session."""
 
     @tool
     def search_policies(query: str) -> str:
         """Search the company HR and IT policy documents (leave, WFH, expenses,
         passwords, VPN, MFA, laptops, software). Returns matching sections with sources."""
-        return rag.format_results(rag.search(query))
+        return rag.format_results(rag.search(query, use_bm25=use_bm25))
 
     @tool
     async def get_my_leave_balance(
@@ -219,9 +219,9 @@ def _collect_sources(messages: list[BaseMessage]) -> list[str]:
     return list(dict.fromkeys(reversed(sources)))
 
 
-def build_graph(mcp_tools: dict, llm=None):
+def build_graph(mcp_tools: dict, llm=None, use_bm25: bool = False):
     llm = llm or get_llm()
-    tools = build_tools(mcp_tools)
+    tools = build_tools(mcp_tools, use_bm25=use_bm25)
     llm_with_tools = llm.bind_tools(tools)
 
     def input_guard(state: HelpdeskState):
@@ -336,7 +336,16 @@ async def load_mcp_tools(session_employee_id: str | None = None) -> dict:
     return {t.name: t for t in await client.get_tools()}
 
 
-async def create_agent(llm=None, session_employee_id: str | None = None):
+async def create_agent(llm=None, session_employee_id: str | None = None, demo_mode: bool | None = None):
+    import demo
+
+    use_demo = demo.is_demo_mode() if demo_mode is None else demo_mode
+    if use_demo:
+        return build_graph(
+            demo.make_demo_mcp_tools(),
+            llm=llm or demo.DemoLLM(),
+            use_bm25=True,
+        )
     rag.get_collection()  # build the vector index once at startup if needed
     return build_graph(await load_mcp_tools(session_employee_id=session_employee_id), llm=llm)
 
