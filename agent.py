@@ -4,7 +4,7 @@ HR/IT helpdesk agent built with LangGraph.
 Flow for every user message:
 
     input_guard ──(injection?)──────────────────────────────► END (refuse)
-        │
+        │  (redacts PII in user message before any LLM call)
     scope_check ──(not HR/IT?)──────────────────────────────► END (refuse)
         │
     assistant ◄──► tools   (RAG policy search + Postgres tools via MCP)
@@ -121,10 +121,14 @@ def _text_of(result) -> str:
 
 
 def _session_employee(config: RunnableConfig) -> str:
-    return (config.get("configurable") or {}).get("employee_id", "")
+    return ((config.get("configurable") or {}).get("employee_id") or "").strip().upper()
 
 
 def _access_denied(requested: str | None, session_id: str) -> str | None:
+    if not session_id:
+        return json.dumps({
+            "error": "Access denied: no logged-in employee session is set."
+        })
     if requested and requested.strip().upper() != session_id:
         return json.dumps({
             "error": f"Access denied: you are logged in as {session_id} and can only "
@@ -186,11 +190,18 @@ class HelpdeskState(TypedDict, total=False):
     guardrail_events: list   # what the guardrails did on this turn (shown in the UI)
 
 
-def _last_user_text(state: HelpdeskState) -> str:
+def _last_user_message(state: HelpdeskState) -> HumanMessage | None:
     for m in reversed(state["messages"]):
         if isinstance(m, HumanMessage):
-            return m.content if isinstance(m.content, str) else str(m.content)
-    return ""
+            return m
+    return None
+
+
+def _last_user_text(state: HelpdeskState) -> str:
+    msg = _last_user_message(state)
+    if msg is None:
+        return ""
+    return msg.content if isinstance(msg.content, str) else str(msg.content)
 
 
 def _collect_sources(messages: list[BaseMessage]) -> list[str]:
@@ -214,6 +225,7 @@ def build_graph(mcp_tools: dict, llm=None):
     llm_with_tools = llm.bind_tools(tools)
 
     def input_guard(state: HelpdeskState):
+        last_human = _last_user_message(state)
         text = _last_user_text(state)
         is_attack, matched = detect_prompt_injection(text)
         if is_attack:
@@ -222,7 +234,15 @@ def build_graph(mcp_tools: dict, llm=None):
                 "guardrail_events": [f"Blocked prompt injection (matched: '{matched}')"],
                 "messages": [AIMessage(content=REFUSAL_INJECTION)],
             }
-        return {"route": "ok", "guardrail_events": []}
+        events = []
+        redacted, pii_types = redact_pii(text)
+        update: dict = {"route": "ok", "guardrail_events": events}
+        if pii_types and last_human is not None:
+            events.append(f"Redacted PII in user message: {', '.join(pii_types)}")
+            # Same id tells LangGraph's add_messages reducer to replace the raw
+            # HumanMessage so neither scope_check nor assistant ever sees raw PII.
+            update["messages"] = [HumanMessage(content=redacted, id=last_human.id)]
+        return update
 
     async def scope_check(state: HelpdeskState):
         text = _last_user_text(state)
@@ -299,24 +319,26 @@ def build_graph(mcp_tools: dict, llm=None):
 # Public helpers used by app.py and run_tests.py
 # ---------------------------------------------------------------------------
 
-async def load_mcp_tools() -> dict:
+async def load_mcp_tools(session_employee_id: str | None = None) -> dict:
     from langchain_mcp_adapters.client import MultiServerMCPClient
 
-    client = MultiServerMCPClient(
-        {
-            "hr_db": {
-                "command": sys.executable,
-                "args": [str(BASE_DIR / "mcp_server.py")],
-                "transport": "stdio",
-            }
-        }
-    )
+    server_cfg: dict = {
+        "command": sys.executable,
+        "args": [str(BASE_DIR / "mcp_server.py")],
+        "transport": "stdio",
+    }
+    if session_employee_id:
+        env = dict(os.environ)
+        env["HELPDESK_EMPLOYEE_ID"] = session_employee_id.strip().upper()
+        env["HELPDESK_REQUIRE_SESSION"] = "1"
+        server_cfg["env"] = env
+    client = MultiServerMCPClient({"hr_db": server_cfg})
     return {t.name: t for t in await client.get_tools()}
 
 
-async def create_agent(llm=None):
+async def create_agent(llm=None, session_employee_id: str | None = None):
     rag.get_collection()  # build the vector index once at startup if needed
-    return build_graph(await load_mcp_tools(), llm=llm)
+    return build_graph(await load_mcp_tools(session_employee_id=session_employee_id), llm=llm)
 
 
 async def ask(agent, question: str, employee_id: str, thread_id: str = "default") -> dict:
@@ -341,7 +363,7 @@ if __name__ == "__main__":
     emp = sys.argv[1] if len(sys.argv) > 1 else "E102"
 
     async def main():
-        agent = await create_agent()
+        agent = await create_agent(session_employee_id=emp)
         print(f"HR/IT helpdesk - logged in as {emp}. Type 'quit' to exit.")
         while True:
             q = input("\nYou: ").strip()
