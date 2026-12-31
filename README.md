@@ -1,6 +1,7 @@
 # HR/IT Helpdesk Agent
 
 [![Tests](https://github.com/ishaanchowdhury1/hr-it-helpdesk-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/ishaanchowdhury1/hr-it-helpdesk-agent/actions/workflows/tests.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://hr-it-desk-agent.streamlit.app/)
 
 An internal helpdesk chatbot for employees. It answers HR and IT policy questions from
 company documents (with sources), looks up the employee's own records in Postgres
@@ -52,6 +53,16 @@ flowchart LR
 ├── db/schema.sql           # Tables + fake sample data (5 employees)
 └── tests/                  # Guardrail, access-control and MCP server tests, latest results
 ```
+
+## Live demo
+
+**Try it online:** [https://hr-it-desk-agent.streamlit.app/](https://hr-it-desk-agent.streamlit.app/)
+
+> **Note:** The hosted demo runs in **demo mode** (`HELPDESK_DEMO=1`): scripted answers, no AI model, in-memory SQLite with the 5 fake employees, and BM25 policy retrieval. All guardrails (prompt-injection block, input & output PII redaction, scope check, session-based access control) run for real inside LangGraph. (Streamlit Community Cloud rejects custom subdomains containing `"help"`, so it is hosted at `hr-it-desk-agent.streamlit.app`.)
+
+![Demo mode banner and cited leave balance answer](docs/demo-leave-balance.png)
+
+![Prompt-injection block and cross-employee access denial](docs/demo-guardrails.png)
 
 ## Quick try (demo mode — no Postgres or API key)
 
