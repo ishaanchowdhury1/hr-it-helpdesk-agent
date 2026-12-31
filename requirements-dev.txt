@@ -1,0 +1,6 @@
+# Light dependencies required to run the unit test suite without Postgres,
+# ChromaDB, LLM provider SDKs or network access.
+pytest>=8.0,<10.0
+langgraph==1.2.23
+langchain-core==1.8.3
+python-dotenv==1.2.4
