@@ -62,7 +62,7 @@ _PII_PATTERNS = [
 _EMAIL_REGEX = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
 
-_UNICODE_SPACES = re.compile(r"[\u00A0\u2000-\u200B\u202F\u205F\u3000]")
+_UNICODE_SPACES = re.compile(r"[\u00A0\u2000-\u200B\u202F\u205F\u3000\uFEFF]")
 _UNICODE_DASHES = re.compile(r"[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]")
 
 

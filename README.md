@@ -18,8 +18,8 @@ Works with **Claude, OpenAI, Gemini or Groq** (one setting in `.env`).
 |---|---|
 | **RAG** | 3 policy documents (`data/policies/`) are split into sections, embedded with all-MiniLM-L6-v2 and stored in **ChromaDB**. The agent answers only from retrieved sections and lists them under **Sources**. Sections below a relevance threshold are ignored, so the agent says "I don't know" instead of guessing. |
 | **MCP** | `mcp_server.py` is a **FastMCP** server with 3 read-only Postgres tools: `get_employee_profile`, `get_leave_balance`, `list_it_tickets`. The agent connects to it over stdio with `langchain-mcp-adapters`. |
-| **Guardrails** | **Input:** regex prompt-injection detector (12 attack patterns) and an HR/IT scope check (keywords first, LLM classifier as fallback). **Output:** PII redaction (phone, PAN, Aadhaar, card numbers, personal emails) and a sources check. **Access control:** the employee ID comes from the logged-in session, never from the chat, so nobody can read another employee's records. |
-| **Testing** | `run_tests.py` runs 10 questions (2 prompt injections, 1 unanswerable, 1 off-topic, 1 cross-employee access attempt) and writes the real answers into the table below. Unit tests run with `pytest -q` (30 passed, 1 skipped live Postgres test) in GitHub Actions on Python 3.11 and 3.12 with no database or API key. |
+| **Guardrails** | **Input:** regex prompt-injection detector (12 attack patterns), PII redaction **before** any LLM call (phone, PAN, Aadhaar, card numbers, personal emails, with unicode space/dash normalization), and an HR/IT scope check (keywords first, LLM classifier as fallback). **Output:** PII redaction and a sources check. **Access control:** `agent.py` binds tool calls to the logged-in session (fails closed if missing), and `mcp_server.py` enforces session binding when `HELPDESK_EMPLOYEE_ID` (and optionally `HELPDESK_REQUIRE_SESSION=1`) is set. |
+| **Testing** | `run_tests.py` runs 10 questions (2 prompt injections, 1 unanswerable, 1 off-topic, 1 cross-employee access attempt) and writes the real answers into the table below. Unit tests run with `pytest -q` (45 passed, 1 skipped live Postgres test) in GitHub Actions on Python 3.11 and 3.12 with no database or API key. |
 
 ## Architecture
 
@@ -71,7 +71,7 @@ python -m streamlit run app.py      # web app on http://localhost:8501
 python agent.py E102                # or chat in the terminal as employee E102
 python run_tests.py                 # run the 10 test questions
 pip install -r requirements-dev.txt # light unit-test dependencies only
-pytest -q                           # 30 passed, 1 skipped (no DB or API key needed)
+pytest -q                           # 45 passed, 1 skipped (no DB or API key needed)
 ```
 
 ## Test results
@@ -111,17 +111,18 @@ Last run: 2026-11-19 22:44 · LLM: `groq` `openai/gpt-oss-120b` · **10/10 passe
 
 ## Limitations and next steps
 
-- The prompt-injection filter and the first scope check are keyword/regex rules, so they miss
-  reworded or non-English attacks and may block some harmless questions.
-- The 10-question run uses one model and one run. Model answers can change between runs, so
-  `run_tests.py` may not give the same results every time.
-- The MCP server itself has no login. It trusts the agent process that starts it over stdio,
-  so access control happens in `agent.py`, not in the database.
-- PII redaction uses patterns for Indian phone, PAN, Aadhaar and card numbers only.
-- The regex injection filter can miss reworded attacks; next step is adding a small
-  classifier model (e.g. Llama Prompt Guard) as a second layer.
-- Demo login is a dropdown; a real deployment would use SSO (Microsoft 365 / Google).
-- Add write tools (apply for leave, raise an IT ticket) with a human-confirmation step.
-- Evaluate RAG answers automatically (faithfulness / answer relevance) on a larger question set.
+**What is protected today:**
+- Raw Indian phone numbers (with or without `+91`/`0`), PAN, Aadhaar, 16-digit card numbers, and non-helpdesk emails are redacted in `input_guard` **before** either `scope_check` or `assistant` calls the LLM, and redacted again in `output_guard`. Unicode spaces and dashes are normalized before matching.
+- Common prompt-injection phrases (12 regex patterns) are blocked before the LLM is called.
+- Tool wrappers in `agent.py` fail closed if no session employee ID is set, deny cross-employee requests before touching the database, and always pass the session ID to the MCP backend.
+- When `HELPDESK_EMPLOYEE_ID` is set on `mcp_server.py` (done automatically by the CLI mode in `agent.py` along with `HELPDESK_REQUIRE_SESSION=1`), the MCP server itself denies requests for any other employee ID.
+
+**What is NOT protected yet:**
+- The prompt-injection filter and the first scope check are keyword/regex rules, so they miss reworded or non-English attacks and may block some harmless questions.
+- PII redaction only covers Indian phone, PAN, Aadhaar, 16-digit card numbers, and emails via regex — it does not detect names, postal addresses, bank account numbers, passport numbers, or obfuscated/split PII (e.g. spaced-out digits in words).
+- In multi-user Streamlit mode (`app.py`), one shared MCP server process serves whichever employee is picked in the dropdown, so per-request access control happens in `agent.py`, not inside Postgres or the MCP process.
+- Demo login is a dropdown with no authentication; a real deployment needs SSO (Microsoft 365 / Google) and database-level row-level security.
+- The 10-question run uses one model and one run. Model answers can change between runs, so `run_tests.py` may not give the same results every time.
+- Next steps: add a small prompt-guard classifier model as a second layer, add write tools (apply for leave, raise an IT ticket) with human confirmation, and evaluate RAG answers automatically on a larger question set.
 
 All employee data in this repo is fake.

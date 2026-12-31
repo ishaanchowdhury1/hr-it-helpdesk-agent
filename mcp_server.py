@@ -10,6 +10,9 @@ Safety:
   - Every connection is opened in read-only mode, so no tool can change data.
   - All queries use parameters (no string building), so SQL injection is not possible.
   - employee_id must look like E123, otherwise the tool returns an error.
+  - When HELPDESK_EMPLOYEE_ID is set in the environment, every tool is bound to
+    that session employee and denies requests for any other ID. Set
+    HELPDESK_REQUIRE_SESSION=1 to fail closed when HELPDESK_EMPLOYEE_ID is unset.
 
 Run on its own (for testing):  python mcp_server.py
 The agent starts it automatically over stdio.
@@ -21,7 +24,6 @@ from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
-from mcp.server.fastmcp import FastMCP
 
 # Load .env from this file's folder (the MCP launcher does not pass env vars on)
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -30,7 +32,26 @@ DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://localhost:5432/helpdesk")
 CURRENT_YEAR = date.today().year
 EMPLOYEE_ID_PATTERN = re.compile(r"^E\d{3}$")
 
-mcp = FastMCP("hr-helpdesk-db")
+
+class _FallbackMCP:
+    """Allows importing mcp_server in lightweight unit tests without the mcp package."""
+
+    def tool(self):
+        def decorator(fn):
+            return fn
+
+        return decorator
+
+    def run(self, **kwargs):
+        raise RuntimeError("Install the 'mcp' package to run mcp_server.py.")
+
+
+try:
+    from mcp.server.fastmcp import FastMCP
+
+    mcp = FastMCP("hr-helpdesk-db")
+except ImportError:
+    mcp = _FallbackMCP()
 
 
 def _run_query(sql: str, params: tuple) -> list[dict]:
@@ -45,22 +66,64 @@ def _run_query(sql: str, params: tuple) -> list[dict]:
             return cur.fetchall()
 
 
-def _clean_id(employee_id: str) -> str | None:
+def _clean_id(employee_id: str | None) -> str | None:
     employee_id = (employee_id or "").strip().upper()
     return employee_id if EMPLOYEE_ID_PATTERN.match(employee_id) else None
 
 
+def _session_employee_id() -> str | None:
+    raw = os.getenv("HELPDESK_EMPLOYEE_ID", "").strip()
+    return raw.upper() if raw else None
+
+
+def _authorize_employee(requested_employee_id: str | None) -> tuple[str | None, dict | None]:
+    """Resolve the employee ID permitted for this call.
+
+    If HELPDESK_EMPLOYEE_ID is configured, the request is bound to that employee
+    and any request for a different ID is denied. If HELPDESK_REQUIRE_SESSION=1
+    and HELPDESK_EMPLOYEE_ID is missing, fail closed.
+    """
+    session_raw = _session_employee_id()
+    require_session = os.getenv("HELPDESK_REQUIRE_SESSION", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if session_raw is not None:
+        session_id = _clean_id(session_raw)
+        if not session_id:
+            return None, {"error": "Access denied: invalid session employee ID."}
+        if requested_employee_id is not None and requested_employee_id.strip():
+            req = requested_employee_id.strip().upper()
+            if req != session_id:
+                return None, {
+                    "error": (
+                        f"Access denied: session is bound to {session_id} and cannot "
+                        f"read records for {req}."
+                    )
+                }
+        return session_id, None
+
+    if require_session:
+        return None, {"error": "Access denied: no session employee ID is configured."}
+
+    emp_id = _clean_id(requested_employee_id)
+    if not emp_id:
+        return None, {"error": "Invalid employee ID. Use the format E123."}
+    return emp_id, None
+
+
 @mcp.tool()
-def get_employee_profile(employee_id: str) -> dict:
+def get_employee_profile(employee_id: str | None = None) -> dict:
     """Get an employee's profile: name, department, designation, manager,
     work email, phone, PAN, joining date and whether they are eligible for WFH.
 
     Args:
-        employee_id: Employee ID like "E102".
+        employee_id: Employee ID like "E102" (optional when bound to a session).
     """
-    emp_id = _clean_id(employee_id)
-    if not emp_id:
-        return {"error": "Invalid employee ID. Use the format E123."}
+    emp_id, err = _authorize_employee(employee_id)
+    if err:
+        return err
 
     rows = _run_query(
         """
@@ -82,17 +145,17 @@ def get_employee_profile(employee_id: str) -> dict:
 
 
 @mcp.tool()
-def get_leave_balance(employee_id: str, leave_type: str = "all") -> dict:
+def get_leave_balance(employee_id: str | None = None, leave_type: str = "all") -> dict:
     """Get how many leave days an employee is entitled to, has used and has left
     this year.
 
     Args:
-        employee_id: Employee ID like "E102".
+        employee_id: Employee ID like "E102" (optional when bound to a session).
         leave_type: "casual", "sick", "earned" or "all" (default).
     """
-    emp_id = _clean_id(employee_id)
-    if not emp_id:
-        return {"error": "Invalid employee ID. Use the format E123."}
+    emp_id, err = _authorize_employee(employee_id)
+    if err:
+        return err
 
     leave_type = (leave_type or "all").strip().lower()
     if leave_type not in {"all", "casual", "sick", "earned"}:
@@ -122,16 +185,16 @@ def get_leave_balance(employee_id: str, leave_type: str = "all") -> dict:
 
 
 @mcp.tool()
-def list_it_tickets(employee_id: str, status: str = "all") -> dict:
+def list_it_tickets(employee_id: str | None = None, status: str = "all") -> dict:
     """List the IT tickets raised by an employee.
 
     Args:
-        employee_id: Employee ID like "E102".
+        employee_id: Employee ID like "E102" (optional when bound to a session).
         status: "Open", "In Progress", "Resolved" or "all" (default).
     """
-    emp_id = _clean_id(employee_id)
-    if not emp_id:
-        return {"error": "Invalid employee ID. Use the format E123."}
+    emp_id, err = _authorize_employee(employee_id)
+    if err:
+        return err
 
     status_map = {"open": "Open", "in progress": "In Progress", "resolved": "Resolved"}
     status_key = (status or "all").strip().lower()
