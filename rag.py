@@ -17,8 +17,6 @@ import re
 import sys
 from pathlib import Path
 
-import chromadb
-
 BASE_DIR = Path(__file__).resolve().parent
 POLICY_DIR = BASE_DIR / "data" / "policies"
 DB_DIR = BASE_DIR / "chroma_db"
@@ -64,6 +62,8 @@ def _policy_fingerprint() -> str:
 
 def get_collection(rebuild: bool = False):
     """Return the Chroma collection, building it if it is missing or out of date."""
+    import chromadb
+
     client = chromadb.PersistentClient(path=str(DB_DIR))
     fingerprint = _policy_fingerprint()
 

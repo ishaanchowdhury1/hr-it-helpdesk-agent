@@ -20,8 +20,6 @@ import re
 from datetime import date
 from pathlib import Path
 
-import psycopg
-from psycopg.rows import dict_row
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
@@ -37,6 +35,9 @@ mcp = FastMCP("hr-helpdesk-db")
 
 def _run_query(sql: str, params: tuple) -> list[dict]:
     """Run a SELECT in a read-only connection and return rows as dicts."""
+    import psycopg
+    from psycopg.rows import dict_row
+
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
         conn.read_only = True
         with conn.cursor() as cur:

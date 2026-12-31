@@ -1,18 +1,23 @@
-"""Quick check: start the MCP server, list its tools and call each one.
+"""Integration check: start the MCP server, list its tools and call each one.
 
-Run from the project folder:  python tests/test_mcp_server.py
+Requires Postgres (DATABASE_URL) and langchain-mcp-adapters; skipped under plain pytest.
+Run directly:  python tests/test_mcp_server.py
 """
 
 import asyncio
+import importlib.util
+import os
 import sys
 from pathlib import Path
 
-from langchain_mcp_adapters.client import MultiServerMCPClient
+import pytest
 
 SERVER = Path(__file__).resolve().parent.parent / "mcp_server.py"
 
 
-async def main():
+async def run_mcp_checks():
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+
     client = MultiServerMCPClient(
         {
             "hr_db": {
@@ -33,11 +38,29 @@ async def main():
         ("get_leave_balance", {"employee_id": "E102'; DROP TABLE employees;--"}),
         ("get_employee_profile", {"employee_id": "E999"}),
     ]
+    results = {}
     for name, args in checks:
         result = await tools[name].ainvoke(args)
         if isinstance(result, list):
             result = "".join(p.get("text", "") for p in result if isinstance(p, dict))
+        results[(name, str(args))] = result
         print(f"\n> {name}({args})\n{result}")
+    return tools, results
 
 
-asyncio.run(main())
+@pytest.mark.skipif(
+    not os.getenv("DATABASE_URL")
+    or importlib.util.find_spec("langchain_mcp_adapters") is None,
+    reason="Requires DATABASE_URL and langchain-mcp-adapters",
+)
+def test_mcp_server_live_postgres():
+    tools, results = asyncio.run(run_mcp_checks())
+    assert {"get_employee_profile", "get_leave_balance", "list_it_tickets"}.issubset(tools)
+    sql_injection_result = results[
+        ("get_leave_balance", "{'employee_id': \"E102'; DROP TABLE employees;--\"}")
+    ]
+    assert "Invalid employee ID" in sql_injection_result
+
+
+if __name__ == "__main__":
+    asyncio.run(run_mcp_checks())
