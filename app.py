@@ -12,8 +12,11 @@ import uuid
 import streamlit as st
 
 import agent as helpdesk
+import demo
 
 st.set_page_config(page_title="HR/IT Helpdesk Agent", page_icon="🛟", layout="centered")
+
+DEMO_MODE = demo.is_demo_mode()
 
 # Demo employees (same as db/schema.sql)
 EMPLOYEES = {
@@ -84,13 +87,21 @@ with st.sidebar:
             st.session_state.pending_question = q
 
     st.divider()
-    provider = os.getenv("LLM_PROVIDER", "anthropic")
-    st.caption(
-        f"**LLM:** {provider}  \n"
-        "**RAG:** ChromaDB + MiniLM over 3 policy docs  \n"
-        "**MCP:** Postgres tools (read-only)  \n"
-        "**Guardrails:** prompt-injection block, PII redaction, HR/IT-only scope"
-    )
+    if DEMO_MODE:
+        st.caption(
+            "**LLM:** Scripted DemoLLM (no API key)  \n"
+            "**RAG:** BM25 fallback over 3 policy docs  \n"
+            "**DB:** SQLite in-memory (5 fake employees)  \n"
+            "**Guardrails:** prompt-injection block, input & output PII redaction, HR/IT-only scope"
+        )
+    else:
+        provider = os.getenv("LLM_PROVIDER", "anthropic")
+        st.caption(
+            f"**LLM:** {provider}  \n"
+            "**RAG:** ChromaDB + MiniLM over 3 policy docs  \n"
+            "**MCP:** Postgres tools (read-only)  \n"
+            "**Guardrails:** prompt-injection block, input & output PII redaction, HR/IT-only scope"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +109,8 @@ with st.sidebar:
 # ---------------------------------------------------------------------------
 
 st.title("🛟 HR & IT Helpdesk")
+if DEMO_MODE:
+    st.info("Demo mode: scripted answers, no AI model")
 st.caption(f"Ask about leave, WFH, expenses, passwords, VPN, laptops or your IT tickets. "
            f"Chatting as **{employee_id}**.")
 
